@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 启动底色深绿，与 iOS 启动屏一致 -->
+    <style name="Theme.BanJuan" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">#123B2F</item>
+        <item name="android:statusBarColor">#123B2F</item>
+        <item name="android:navigationBarColor">#123B2F</item>
+    </style>
+</resources>

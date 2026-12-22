@@ -23,6 +23,7 @@ import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import org.json.JSONObject
 
 /**
@@ -84,7 +85,7 @@ class MainActivity : Activity() {
         refresher.addView(webView)
 
         // 原生底栏：Material 3 NavigationBar，半透明底色近似玻璃
-        navBar = NavigationBarView(this).apply {
+        navBar = BottomNavigationView(this).apply {
             setBackgroundColor(Color.argb(235, 255, 253, 248))
             elevation = 18f
             val items = listOf(

@@ -11,8 +11,17 @@ final class BridgeState: ObservableObject {
     @Published var hideTabBar = false
     @Published var loadFailed = false
     @Published var reloadToken = 0
-    weak var webView: WKWebView?
+    var webView: WKWebView?
+    var coordinator: AnyObject?
+    var pendingReload = false
     var syncingFromWeb = false
+
+    func sharedWebView() -> WKWebView {
+        if let webView { return webView }
+        let web = WebView.makeShared(bridge: self)
+        webView = web
+        return web
+    }
 
     func nativeSelect(_ tab: String) {
         guard !syncingFromWeb else { return }
@@ -36,25 +45,28 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            WebView(bridge: bridge)
-                .ignoresSafeArea()
-
-            // 真原生 TabView 只承载底栏（内容透明不挡触摸），
-            // iOS 26 上系统自动渲染液态玻璃放大镜胶囊底栏。
+            // 真原生 TabView 承载底栏（iOS 26 液态玻璃放大镜胶囊）；
+            // 四个标签页共用同一个 WKWebView（切页时搬移挂载），
+            // 不能把 TabView 盖在网页上层——其内容区不透明会挡住网页（首版黑屏教训）。
             TabView(selection: $bridge.selectedTab) {
-                Color.clear.allowsHitTesting(false)
+                WebHost(bridge: bridge, tab: "home")
+                    .ignoresSafeArea()
                     .tabItem { Label("首页", systemImage: "house") }
                     .tag("home")
-                Color.clear.allowsHitTesting(false)
+                WebHost(bridge: bridge, tab: "shelf")
+                    .ignoresSafeArea()
                     .tabItem { Label("书架", systemImage: "books.vertical") }
                     .tag("shelf")
-                Color.clear.allowsHitTesting(false)
-                    .tabItem { Label("发现", systemImage: "compass") }
+                WebHost(bridge: bridge, tab: "discover")
+                    .ignoresSafeArea()
+                    .tabItem { Label("发现", systemImage: "safari") }
                     .tag("discover")
-                Color.clear.allowsHitTesting(false)
+                WebHost(bridge: bridge, tab: "me")
+                    .ignoresSafeArea()
                     .tabItem { Label("我的", systemImage: "person") }
                     .tag("me")
             }
+            .tint(Color(red: 0.07, green: 0.36, blue: 0.29))
             .toolbar(bridge.hideTabBar ? .hidden : .visible, for: .tabBar)
             .animation(.easeInOut(duration: 0.25), value: bridge.hideTabBar)
             .onChange(of: bridge.selectedTab) { _, tab in
@@ -70,6 +82,7 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                     Button("重新加载") {
                         bridge.loadFailed = false
+                        bridge.pendingReload = true
                         bridge.reloadToken += 1
                     }
                     .buttonStyle(.borderedProminent)
@@ -81,6 +94,36 @@ struct ContentView: View {
     }
 }
 
+/// 标签页宿主：把共享 WKWebView 搬进当前选中标签页的容器。
+struct WebHost: UIViewRepresentable {
+    @ObservedObject var bridge: BridgeState
+    let tab: String
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.backgroundColor = UIColor(red: 0.96, green: 0.94, blue: 0.89, alpha: 1)
+        return v
+    }
+    func updateUIView(_ container: UIView, context: Context) {
+        guard bridge.selectedTab == tab else { return }
+        let web = bridge.sharedWebView()
+        if web.superview !== container {
+            web.removeFromSuperview()
+            web.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(web)
+            NSLayoutConstraint.activate([
+                web.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                web.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                web.topAnchor.constraint(equalTo: container.topAnchor),
+                web.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            ])
+        }
+        if bridge.pendingReload {
+            bridge.pendingReload = false
+            web.load(URLRequest(url: WebView.homeURL))
+        }
+    }
+}
+
 struct WebView: UIViewRepresentable {
     @ObservedObject var bridge: BridgeState
     static let homeURL = URL(string: "https://mengkings.github.io/?app=ios")!
@@ -88,33 +131,33 @@ struct WebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(bridge) }
 
-    func makeUIView(context: Context) -> WKWebView {
+    static func makeShared(bridge: BridgeState) -> WKWebView {
+        let coordinator = Coordinator(bridge)
+        bridge.coordinator = coordinator
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
         config.websiteDataStore = .default()
-        // JS 桥：网页回报 {type:"state", view:"tab|reader|player", tab:"home|shelf|discover|me"}
-        config.userContentController.add(context.coordinator, name: "banjuan")
-
+        config.userContentController.add(coordinator, name: "banjuan")
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.navigationDelegate = context.coordinator
-        webView.uiDelegate = context.coordinator
+        webView.navigationDelegate = coordinator
+        webView.uiDelegate = coordinator
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-
+        webView.backgroundColor = UIColor(red: 0.96, green: 0.94, blue: 0.89, alpha: 1)
+        webView.isOpaque = true
         let refresh = UIRefreshControl()
-        refresh.addTarget(context.coordinator,
+        refresh.addTarget(coordinator,
                           action: #selector(Coordinator.pullRefresh(_:)),
                           for: .valueChanged)
         webView.scrollView.refreshControl = refresh
-        context.coordinator.webView = webView
-        bridge.webView = webView
-
-        // 文件导入：网页 input type=file 在 iOS 17+ WKWebView 自动弹系统选择器
+        coordinator.webView = webView
         webView.load(URLRequest(url: Self.homeURL))
         return webView
     }
+
+    func makeUIView(context: Context) -> WKWebView { bridge.sharedWebView() }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         if context.coordinator.lastReloadToken != bridge.reloadToken {

@@ -41,11 +41,22 @@ jobs:
             /usr/libexec/PlistBuddy -c "Add :DTSDKName string iphoneos26.0" "$PLIST"
           /usr/libexec/PlistBuddy -c "Print :DTPlatformVersion" "$PLIST"
           /usr/libexec/PlistBuddy -c "Print :DTSDKName" "$PLIST"
+      - name: Verify app bundle
+        run: |
+          APP="build/Release-iphoneos/BanJuanShuFang.app"
+          ls -la "$APP"
+          EXEC_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
+          echo "CFBundleExecutable=$EXEC_NAME"
+          test -n "$EXEC_NAME"
+          test -x "$APP/$EXEC_NAME"
+          file "$APP/$EXEC_NAME"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
       - name: Package IPA
         run: |
           mkdir -p Payload
           cp -R build/Release-iphoneos/BanJuanShuFang.app Payload/
           zip -r banjuan-ios-unsigned.ipa Payload
+          unzip -l banjuan-ios-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: banjuan-ios-unsigned

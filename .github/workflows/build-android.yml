@@ -1,0 +1,49 @@
+# 半卷书坊安卓手机版 APK（老板定：只出一个手机通用 APK，
+# 不做电视版、不分架构双包；debug 签名可直装）
+name: Build Android APK
+permissions:
+  contents: write
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/build-android.yml"
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build single universal phone APK
+        working-directory: android
+        run: |
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../banjuan-android.apk
+          ls -lh ../banjuan-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: banjuan-android
+          path: banjuan-android.apk
+      - name: Publish APK to Release app-v1.0.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # 与 iOS workflow 共用同一 release；不存在则建，已存在则覆盖同名文件。
+          # 两条 workflow 并行时建 release 可能撞车，失败不退出、靠 upload 重试兜底。
+          gh release view app-v1.0.0 >/dev/null 2>&1 || \
+            gh release create app-v1.0.0 \
+              --title "半卷书坊 App v1.0.0" \
+              --notes "半卷书坊手机 App：iOS 未签名 IPA（Zeus 导入签名安装）+ 安卓手机 APK（直装）。内容云端实时更新，新章免重装。" || true
+          for i in 1 2 3 4 5; do
+            gh release upload app-v1.0.0 banjuan-android.apk --clobber && break
+            echo "upload retry $i"; sleep 5
+          done
+          gh release view app-v1.0.0 --json assets --jq '.assets[].name'

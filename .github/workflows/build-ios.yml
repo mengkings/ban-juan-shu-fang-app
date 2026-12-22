@@ -1,0 +1,67 @@
+# 半卷书坊 iOS 未签名 IPA（Zeus/zContainer 侧载）
+# 真原生液态玻璃底栏：系统 TabView 在 iOS 26 自动液态玻璃。
+# 编译路线按 mybox 成功经验：macos-15 旧 SDK 编译（避免新 SDK 全工程重编
+# 在 Zeus/zContainer 容器进首页闪退），打包前 patch 版本戳启用液态玻璃。
+# 注意：patch 细节（DTPlatformVersion/DTSDKName 等）按 mybox 做法落地；
+# 若真机底栏不是液态玻璃，先核对 mybox 实际 patch 值再改这里，
+# 不要直接换 macos-26 新 SDK（备选路线，容器闪退风险，见 README）。
+name: Build iOS IPA (unsigned)
+permissions:
+  contents: write
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios.yml"
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build unsigned app (old SDK)
+        run: |
+          xcodebuild -project ios/BanJuanShuFang.xcodeproj \
+            -scheme BanJuanShuFang \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            SYMROOT="$PWD/build" build
+      - name: Patch version stamps for Liquid Glass (mybox route)
+        run: |
+          APP="build/Release-iphoneos/BanJuanShuFang.app"
+          PLIST="$APP/Info.plist"
+          # 版本戳 patch：让 iOS 26 系统按新 SDK 构建对待，启用液态玻璃 TabView。
+          # 值如与 mybox 实测不一致，以 mybox 为准修正。
+          /usr/libexec/PlistBuddy -c "Set :DTPlatformVersion 26.0" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Add :DTPlatformVersion string 26.0" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :DTSDKName iphoneos26.0" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Add :DTSDKName string iphoneos26.0" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :DTPlatformVersion" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :DTSDKName" "$PLIST"
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/BanJuanShuFang.app Payload/
+          zip -r banjuan-ios-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: banjuan-ios-unsigned
+          path: banjuan-ios-unsigned.ipa
+      - name: Publish IPA to Release app-v1.0.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # 与安卓 workflow 共用同一 release；不存在则建，已存在则覆盖同名文件。
+          # 两条 workflow 并行时建 release 可能撞车，失败不退出、靠 upload 重试兜底。
+          gh release view app-v1.0.0 >/dev/null 2>&1 || \
+            gh release create app-v1.0.0 \
+              --title "半卷书坊 App v1.0.0" \
+              --notes "半卷书坊手机 App：iOS 未签名 IPA（Zeus 导入签名安装）+ 安卓手机 APK（直装）。内容云端实时更新，新章免重装。" || true
+          for i in 1 2 3 4 5; do
+            gh release upload app-v1.0.0 banjuan-ios-unsigned.ipa --clobber && break
+            echo "upload retry $i"; sleep 5
+          done
+          gh release view app-v1.0.0 --json assets --jq '.assets[].name'
